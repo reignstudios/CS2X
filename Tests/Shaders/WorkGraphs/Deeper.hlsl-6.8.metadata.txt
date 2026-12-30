@@ -1,0 +1,10 @@
+shader Deeper (hlsl 6.8, Direct3D 12)
+stage node: Entry, lib_6_8, groups of 2 by 1 by 1
+stage node: Leaf, lib_6_8
+stage node: Gather, lib_6_8, groups of 1 by 1 by 1
+constants: slot 0, 16 bytes
+  Offset: float, offset 0, 4 bytes, node
+  Depth: float, offset 4, 4 bytes, node
+buffer Results: read and written, slot 0, 8 bytes an element, node
+  Value: float, offset 0, 4 bytes, node
+  Node: uint, offset 4, 4 bytes, node

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WorkGraphs: shaders whose functions are the nodes of a work graph, which only HLSL has: every launch, every kind of record, a node that sends to itself. -->
+
+</Project>

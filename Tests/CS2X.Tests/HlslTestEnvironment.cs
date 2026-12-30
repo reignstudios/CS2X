@@ -139,8 +139,16 @@ internal static class HlslTestEnvironment
         {
             extensions.AddRange(vulkan ? new[] { HlslExtensions.VulkanRayTracing, HlslExtensions.VulkanRayQuery } : new[] { HlslExtensions.Direct3DRayTracing });
         }
+        // The nodes of a work graph, which Direct3D 12 runs only on a device that has the feature.
+        if (IsOfWorkGraphs(project) && !vulkan && (version.Major > 6 || (version.Major == 6 && version.Minor >= 8))) extensions.Add(HlslExtensions.Direct3DWorkGraphs);
         return extensions;
     }
+
+    /// <summary>True for the projects with the nodes of a work graph (WorkGraphs, WorkGraphRun and what a test makes of them, "WorkGraphs-..."), which only HLSL has, for Direct3D 12.</summary>
+    public static bool IsOfWorkGraphs(string project) => project.StartsWith("WorkGraph", StringComparison.Ordinal);
+
+    /// <summary>The first version of HLSL with work graphs.</summary>
+    public const string WorkGraphStandardName = "hlsl-6.8";
 
     /// <summary>True for the projects with functions that trace rays themselves (RayQuery, RayQueryRun and what a test makes of them, "RayQuery-..."): they are built for Vulkan 1.2, the first with ray queries.</summary>
     public static bool IsOfRayQueries(string project) => project.StartsWith("RayQuery", StringComparison.Ordinal);

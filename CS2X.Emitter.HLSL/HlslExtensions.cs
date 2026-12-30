@@ -51,6 +51,9 @@ public static class HlslExtensions
     /// <summary>A ray a function traces itself (RayQuery) for Vulkan: the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure of a device.</summary>
     public const string VulkanRayQuery = "vulkan-ray-query";
 
+    /// <summary>The nodes of a work graph for Direct3D 12: the work graphs of a device (WorkGraphsTier).</summary>
+    public const string Direct3DWorkGraphs = "d3d-work-graphs";
+
     private static string[] From(int major) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major >= major).Select(each => each.Name).ToArray();
 
     private static string[] FromVersion(int major, int minor) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major > major || (each.Major == major && each.Minor >= minor)).Select(each => each.Name).ToArray();
@@ -101,6 +104,10 @@ public static class HlslExtensions
         new TargetExtension(VulkanRayTracing, "the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]), which a Vulkan device runs only where it has the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure")
         {
             Apis = new[] { "vulkan" }, Standards = FromVersion(6, 3), StandardsText = "hlsl-6.3 and later", Elsewhere = "HLSL has no stages of ray tracing before 6.3, and the name for Direct3D is " + Direct3DRayTracing
+        },
+        new TargetExtension(Direct3DWorkGraphs, "the nodes of a work graph ([Node]), which a Direct3D 12 device runs only where it has work graphs (WorkGraphsTier)")
+        {
+            Apis = new[] { "d3d" }, Standards = FromVersion(6, 8), StandardsText = "hlsl-6.8 and later", Elsewhere = "HLSL has no work graphs before 6.8, and Vulkan has none"
         }
     };
 

@@ -88,7 +88,7 @@ public static class HlslBuilder
                         }
                         diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
                             library
-                                ? $"{Path.GetFileName(compiler)} did not compile the library of the stages of ray tracing of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"
+                                ? $"{Path.GetFileName(compiler)} did not compile the library of the {(stage.Stage == ShaderStage.Node ? "nodes" : "stages of ray tracing")} of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"
                                 : $"{Path.GetFileName(compiler)} did not compile the {StageWords(stage.Stage)} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
                         continue;
                     }

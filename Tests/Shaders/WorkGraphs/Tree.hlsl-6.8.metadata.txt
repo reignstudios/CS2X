@@ -1,0 +1,13 @@
+shader Tree (hlsl 6.8, Direct3D 12)
+stage node: Grow, lib_6_8, groups of 1 by 1 by 1
+stage node: Ripen, lib_6_8
+stage node: Tally, lib_6_8
+stage node: Sum, lib_6_8, groups of 2 by 1 by 1
+constants: slot 0, 16 bytes
+  Tint: float4, offset 0, 16 bytes, node
+texture Bark: Texture2D, slot 0, node
+texture Counted: Texture2D, written, R32Float, slot 1, node
+sampler BarkSampler: slot 0, node
+buffer Picked: read and written, slot 0, 16 bytes an element, node
+  Color: float3, offset 0, 12 bytes, node
+  Place: uint, offset 12, 4 bytes, node

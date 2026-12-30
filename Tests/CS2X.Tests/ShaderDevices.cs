@@ -80,6 +80,19 @@ internal static class ShaderDevices
 
         /// <summary>For a shader of the stages of ray tracing: which of its functions run, in place of the groups of a compute function.</summary>
         public RayTables? Tables { get; init; }
+
+        /// <summary>For a shader of the nodes of a work graph: the records a program sends, in place of the groups of a compute function.</summary>
+        public GraphRecords? Graph { get; init; }
+    }
+
+    /// <summary>
+    /// What a program sends a work graph to run it: records for the nodes the graph starts at,
+    /// each node by its name in the C# of the shader. The records of a node lie one after the
+    /// other, each as long as the stride, and are sent in the order of the list.
+    /// </summary>
+    public sealed class GraphRecords
+    {
+        public List<(string Node, int Stride, byte[] Bytes)> Sent { get; } = new();
     }
 
     /// <summary>
@@ -465,7 +478,15 @@ internal static class ShaderDevices
         var job = new StringBuilder();
         job.Append("api ").Append(api).Append('\n');
         bool tracing = metadata.TryGetStage(ShaderStage.RayGeneration, out ShaderStageInfo rayGeneration);
-        if (tracing)
+        bool graph = metadata.TryGetStage(ShaderStage.Node, out ShaderStageInfo firstNode);
+        if (graph)
+        {
+            // The nodes of a work graph are one library, which every stage names. The name of the graph is the program's own.
+            Assert.All(metadata.Stages, each => Assert.Equal(firstNode.Program, each.Program));
+            job.Append("library ").Append(Save(directory, "library.bin", shader.Programs[firstNode.Program].Code)).Append('\n');
+            job.Append("graph ").Append(metadata.Name).Append('\n');
+        }
+        else if (tracing)
         {
             // The stages of ray tracing are one library, which every stage names.
             Assert.All(metadata.Stages, each => Assert.Equal(rayGeneration.Program, each.Program));
@@ -513,7 +534,18 @@ internal static class ShaderDevices
             AppendScene(job, directory, scene.Rays!);
             foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) job.Append("scene ").Append(Number(traced.Slot)).Append('\n');
         }
-        if (tracing)
+        if (graph)
+        {
+            // Direct3D names a node by the name its function has in the library.
+            Assert.True(scene.Graph != null, "The test does not say which records the work graph is sent.");
+            foreach ((string node, int stride, byte[] bytes) in scene.Graph!.Sent)
+            {
+                ShaderStageInfo[] found = metadata.Stages.Where(each => each.Stage == ShaderStage.Node && each.Name == node).ToArray();
+                Assert.True(found.Length == 1, "The shader has " + found.Length + " nodes '" + node + "'.");
+                job.Append("records ").Append(found[0].EntryPoint).Append(' ').Append(Number(stride)).Append(' ').Append(Save(directory, "records-" + node + "-" + Number(job.Length) + ".bin", bytes)).Append('\n');
+            }
+        }
+        else if (tracing)
         {
             // Direct3D names a function of a library by the name it has there.
             Assert.True(scene.Tables != null, "The test does not say which functions of the stages of ray tracing run.");

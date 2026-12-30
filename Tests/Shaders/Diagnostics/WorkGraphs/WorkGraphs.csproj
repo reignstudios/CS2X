@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a node of a work graph cannot be. Only HLSL has work graphs, so only the HLSL analyzer reads this. -->
+
+</Project>

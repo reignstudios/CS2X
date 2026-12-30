@@ -70,6 +70,15 @@
 //   attributes <bytes>                                     the most bytes that are known of a hit
 //   recursion <depth>                                      how deep rays are traced from the functions of rays (1: from the ray generation function alone)
 //   rays <width> <height> <depth>                          the grid of the runs of the ray generation function
+//
+// A job with a library of the nodes of a work graph runs the graph in place of a compute program, on a
+// Direct3D 12 device with work graphs (the program asks the device, and prints "device none: ..." where it
+// has none). The program makes the state object of the library with every node of it, and sends the records
+// of the job to the nodes they name, in the order of the lines:
+//
+//   library <file>                                         the library, as the .shader file has it
+//   graph <name>                                           the library is one of nodes: the name the program gives the work graph
+//   records <node> <stride> <file>                         records a program sends a node the graph starts at, each of so many bytes
 #include <windows.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -100,6 +109,7 @@ struct Image { UINT id, slot, width, height; std::string format; std::vector<BYT
 struct Geometry { UINT structure; bool boxes, opaque; std::vector<BYTE> bytes; };
 struct Instance { UINT structure, id, mask; float matrix[12]; UINT hitOffset; };
 struct HitGroup { std::string name, closest, any, intersection; };
+struct Records { std::string node; UINT stride; std::vector<BYTE> bytes; };
 
 struct Job
 {
@@ -120,6 +130,8 @@ struct Job
     std::vector<HitGroup> hitGroups;
     UINT payload = 0, attributes = 0, recursion = 1;
     UINT rays[3] = { 1, 1, 1 };
+    std::string graph;
+    std::vector<Records> records;
     UINT stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -200,6 +212,8 @@ static Job Read(const char* file)
         else if (word == "recursion") line >> job.recursion;
         else if (word == "rays") line >> job.rays[0] >> job.rays[1] >> job.rays[2];
         else if (word == "scene") { UINT slot; line >> slot; job.scenes.push_back(slot); }
+        else if (word == "graph") line >> job.graph;
+        else if (word == "records") { Records each; line >> each.node >> each.stride; each.bytes = Bytes(Rest(line)); job.records.push_back(each); }
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
     return job;
@@ -1181,6 +1195,134 @@ static ID3D12Resource* Table12(ID3D12Device* device, ID3D12StateObjectProperties
     return Upload(device, call, records.data(), records.size(), records.size());
 }
 
+// A work graph as a program runs it: the state object, the name Direct3D knows the graph by, the memory the
+// graph keeps its records in while it runs, and the list that runs it.
+struct Graph12
+{
+    bool made = false;
+#ifdef __ID3D12WorkGraphProperties_INTERFACE_DEFINED__
+    ID3D12StateObject* state = nullptr;
+    ID3D12WorkGraphProperties* properties = nullptr;
+    ID3D12GraphicsCommandList10* list = nullptr;
+    ID3D12Resource* memory = nullptr;
+    UINT64 memorySize = 0;
+    D3D12_PROGRAM_IDENTIFIER program = {};
+    UINT index = 0;
+#endif
+};
+
+// The state object of a library of nodes, as a program makes it of the metadata: the library with everything it
+// exports, a work graph of every node the library has, and the root signature every node reads its resources by.
+// Direct3D checks here that each node a node sends records to is there and is sent that record.
+static bool MakeGraph12(ID3D12Device* device, ID3D12GraphicsCommandList* list, const Job& job, ID3D12RootSignature* root, Graph12* graph)
+{
+#ifndef __ID3D12WorkGraphProperties_INTERFACE_DEFINED__
+    (void)device; (void)list; (void)job; (void)root; (void)graph;
+    printf("device none: the Windows SDK this program was compiled with has no work graphs\n");
+    return false;
+#else
+    ID3D12Device5* maker = nullptr;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS21 options = {};
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&maker))) || FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21, &options, sizeof(options)))
+        || options.WorkGraphsTier < D3D12_WORK_GRAPHS_TIER_1_0)
+    {
+        printf("device none: the Direct3D 12 device has no work graphs (its WorkGraphsTier is %d)\n", (int)options.WorkGraphsTier);
+        return false;
+    }
+    if (FAILED(list->QueryInterface(IID_PPV_ARGS(&graph->list))))
+    {
+        printf("device none: the Direct3D 12 of this Windows has no command list that runs a work graph\n");
+        return false;
+    }
+
+    D3D12_DXIL_LIBRARY_DESC library = {};
+    library.DXILLibrary.pShaderBytecode = job.library.data();
+    library.DXILLibrary.BytecodeLength = job.library.size();
+    std::wstring name = Wide(job.graph);
+    D3D12_WORK_GRAPH_DESC work = {};
+    work.ProgramName = name.c_str();
+    work.Flags = D3D12_WORK_GRAPH_FLAG_INCLUDE_ALL_AVAILABLE_NODES;
+    D3D12_GLOBAL_ROOT_SIGNATURE global = {};
+    global.pGlobalRootSignature = root;
+
+    D3D12_STATE_SUBOBJECT parts[3] = {};
+    parts[0] = { D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &library };
+    parts[1] = { D3D12_STATE_SUBOBJECT_TYPE_WORK_GRAPH, &work };
+    parts[2] = { D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE, &global };
+    D3D12_STATE_OBJECT_DESC desc = {};
+    desc.Type = D3D12_STATE_OBJECT_TYPE_EXECUTABLE;
+    desc.NumSubobjects = 3;
+    desc.pSubobjects = parts;
+    if (!Say("state-object", maker->CreateStateObject(&desc, IID_PPV_ARGS(&graph->state)))) return false;
+
+    ID3D12StateObjectProperties1* named = nullptr;
+    if (!Say("state-properties", graph->state->QueryInterface(IID_PPV_ARGS(&named)))) return false;
+    if (!Say("graph-properties", graph->state->QueryInterface(IID_PPV_ARGS(&graph->properties)))) return false;
+    graph->program = named->GetProgramIdentifier(name.c_str());
+    graph->index = graph->properties->GetWorkGraphIndex(name.c_str());
+    if (graph->index == (UINT)-1) { printf("failed: the state object has no work graph '%s'\n", job.graph.c_str()); failed = true; return false; }
+    printf("nodes %u entries %u\n", graph->properties->GetNumNodes(graph->index), graph->properties->GetNumEntrypoints(graph->index));
+
+    // The memory the graph keeps the records in that are on their way: Direct3D says how much, and the program gives it.
+    D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS needs = {};
+    graph->properties->GetWorkGraphMemoryRequirements(graph->index, &needs);
+    graph->memorySize = needs.MaxSizeInBytes;
+    if (graph->memorySize > 0)
+    {
+        D3D12_HEAP_PROPERTIES heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+        D3D12_RESOURCE_DESC memory = BufferOf(graph->memorySize);
+        memory.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (!Say("graph-memory", device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &memory, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&graph->memory)))) return false;
+    }
+    graph->made = true;
+    return true;
+#endif
+}
+
+// Runs the graph: the program is set with its memory, and each "records" line of the job is one dispatch to the node it names.
+static bool RunGraph12(const Job& job, Graph12* graph)
+{
+#ifndef __ID3D12WorkGraphProperties_INTERFACE_DEFINED__
+    (void)job; (void)graph;
+    return false;
+#else
+    D3D12_SET_PROGRAM_DESC set = {};
+    set.Type = D3D12_PROGRAM_TYPE_WORK_GRAPH;
+    set.WorkGraph.ProgramIdentifier = graph->program;
+    set.WorkGraph.Flags = D3D12_SET_WORK_GRAPH_FLAG_INITIALIZE;
+    if (graph->memory != nullptr)
+    {
+        set.WorkGraph.BackingMemory.StartAddress = graph->memory->GetGPUVirtualAddress();
+        set.WorkGraph.BackingMemory.SizeInBytes = graph->memorySize;
+    }
+    graph->list->SetProgram(&set);
+    for (const Records& each : job.records)
+    {
+        std::wstring node = Wide(each.node);
+        D3D12_NODE_ID id = {};
+        id.Name = node.c_str();
+        UINT entry = graph->properties->GetEntrypointIndex(graph->index, id);
+        if (entry == (UINT)-1) { printf("failed: the work graph starts at no node '%s'\n", each.node.c_str()); failed = true; return false; }
+        UINT size = graph->properties->GetEntrypointRecordSizeInBytes(graph->index, entry);
+        printf("entry %s record %u\n", each.node.c_str(), size);
+        if (size != each.stride || each.stride == 0 || each.bytes.size() % each.stride != 0)
+        {
+            printf("failed: a record of the node '%s' has %u bytes, and the job gives records of %u\n", each.node.c_str(), size, each.stride);
+            failed = true;
+            return false;
+        }
+        D3D12_DISPATCH_GRAPH_DESC dispatch = {};
+        dispatch.Mode = D3D12_DISPATCH_MODE_NODE_CPU_INPUT;
+        dispatch.NodeCPUInput.EntrypointIndex = entry;
+        dispatch.NodeCPUInput.NumRecords = (UINT)(each.bytes.size() / each.stride);
+        dispatch.NodeCPUInput.pRecords = each.bytes.data();
+        dispatch.NodeCPUInput.RecordStrideInBytes = each.stride;
+        graph->list->DispatchGraph(&dispatch);
+    }
+    return true;
+#endif
+}
+
 static void Compute12(const Job& job)
 {
     ID3D12Device* device = nullptr;
@@ -1276,7 +1418,13 @@ static void Compute12(const Job& job)
     ID3D12StateObject* state = nullptr;
     ID3D12GraphicsCommandList4* tracer = nullptr;
     ID3D12Resource* tables[4] = {};
-    if (job.library.empty())
+    Graph12 graph;
+    if (!job.graph.empty())
+    {
+        // A library of nodes: the state object takes the place of the pipeline, and the graph runs for the records of the job.
+        if (!MakeGraph12(device, list, job, root, &graph)) return;
+    }
+    else if (job.library.empty())
     {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pipelineDesc = {};
         pipelineDesc.pRootSignature = root;
@@ -1392,7 +1540,11 @@ static void Compute12(const Job& job)
     for (ID3D12Resource* buffer : elements) list->SetComputeRootShaderResourceView(parameter++, buffer->GetGPUVirtualAddress());
     for (ID3D12Resource* buffer : written) list->SetComputeRootUnorderedAccessView(parameter++, buffer->GetGPUVirtualAddress());
     for (size_t index = 0; index < job.scenes.size(); index++) list->SetComputeRootShaderResourceView(parameter++, scene->GetGPUVirtualAddress());
-    if (state == nullptr) list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
+    if (graph.made)
+    {
+        if (!RunGraph12(job, &graph)) return;
+    }
+    else if (state == nullptr) list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
     else
     {
         const UINT64 record = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;

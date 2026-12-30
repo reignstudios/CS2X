@@ -260,6 +260,7 @@ internal sealed partial class HlslShaderWriter
         if (_pixelMethod != null) _pixel = Require(_pixelMethod);
         if (_computeMethod != null) _compute = Require(_computeMethod);
         foreach (RayFunction function in _rayFunctions) function.Function = Require(function.Method);
+        foreach (NodeFunction node in _nodes) node.Function = Require(node.Method);
 
         MarkStages();
         if (IsRayTracing) CheckRayTracing();
@@ -623,6 +624,22 @@ internal sealed partial class HlslShaderWriter
                 _amplificationMarked = marked;
             }
             FindRayFunction(marked, method);
+            FindNode(marked, method);
+        }
+        if (IsWorkGraph)
+        {
+            IRMethod? other = _vertexMethod ?? _pixelMethod ?? _computeMethod ?? _geometryMethod ?? _hullMethod ?? _patchConstantMethod ?? _domainMethod ?? _meshMethod ?? _amplificationMethod ?? _rayFunctions.FirstOrDefault()?.Method;
+            if (other != null)
+            {
+                throw Error($"it has a node of a work graph ('{_nodes[0].Method.Name}') and '{other.Name}', the function of another stage. A work graph is a pipeline by itself: write its nodes in a shader of their own.");
+            }
+            foreach (NodeFunction node in _nodes)
+            {
+                if (node.Method.IsAbstract || node.Method.Body == null) throw Error($"the node '{node.Method.Name}' has no body in this class.");
+                if (node.Method.IsStatic || node.Method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the node '{node.Method.Name}' must be a method of the shader, not a static one.");
+            }
+            ReadWorkGraph();
+            return;
         }
         if (IsRayTracing)
         {
@@ -1232,6 +1249,7 @@ internal sealed partial class HlslShaderWriter
         Mark(_amplification, ShaderStages.Amplification);
         Mark(_mesh, ShaderStages.Mesh);
         foreach (RayFunction function in _rayFunctions) Mark(function.Function, FlagOf(function.Stage));
+        foreach (NodeFunction node in _nodes) Mark(node.Function, FlagOf(ShaderStage.Node));
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -1910,6 +1928,7 @@ internal sealed partial class HlslShaderWriter
             stages[i] = stage;
         }
         if (IsRayTracing) AddRayStages(stages);
+        if (IsWorkGraph) AddNodes(stages);
 
         var desc = new ShaderMetadataDesc
         {
@@ -2212,6 +2231,7 @@ internal sealed partial class HlslShaderWriter
                     return new Semantic(modern ? "SV_Depth" : "DEPTH", 0, false);
                 case "TessFactor": return new Semantic("SV_TessFactor", 0, false);
                 case "InsideTessFactor": return new Semantic("SV_InsideTessFactor", 0, false);
+                case "DispatchGrid": return new Semantic("SV_DispatchGrid", 0, false);
                 case "Normal": return new Semantic("NORMAL", index, true);
                 case "Tangent": return new Semantic("TANGENT", index, true);
                 case "Binormal": return new Semantic("BINORMAL", index, true);
@@ -2262,7 +2282,7 @@ internal sealed partial class HlslShaderWriter
                 if (type.NativeName == null) return StructName(type);
 
                 // A buffer of elements and a texture that is written name the type of their elements: "StructuredBuffer<Particle>".
-                if (IsElements(type) || IsImage(type) || IsStream(type)) return type.NativeName + "<" + TypeName(type.TypeArguments[0]) + ">";
+                if (IsElements(type) || IsImage(type) || IsStream(type) || IsNodeGeneric(type)) return type.NativeName + "<" + TypeName(type.TypeArguments[0]) + ">";
                 if (IsRayQuery(type)) RequireRayQuery("a ray is traced (RayQuery)");
                 if (_version.HasConstantBuffers) return type.NativeName;
                 return type.NativeName switch
@@ -2348,6 +2368,7 @@ internal sealed partial class HlslShaderWriter
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
         if (_compute != null) text.Append("// Compute function: ").Append(_compute.Name).Append(" (").Append(_version.ComputeProfile).Append(").\n");
         DescribeRayStages(text);
+        DescribeNodes(text);
 
         if (_hasLoopThatRunsOnce && !_version.UsesDxc)
         {

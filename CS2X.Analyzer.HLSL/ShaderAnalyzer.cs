@@ -147,6 +147,204 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             ("ClosestHit", "closest hit function"), ("Miss", "miss function"), ("Callable", "callable function")
         };
 
+        // ---- Work graphs, which only HLSL has ----------------------------------------------------
+
+        /// <summary>What a node is sent: a parameter of a node function.</summary>
+        private static bool IsNodeInput(ITypeSymbol? type) => type != null && InCS2X(type) && type.Name is "DispatchNodeInputRecord" or "ThreadNodeInputRecord" or "GroupNodeInputRecords" or "EmptyNodeInput";
+
+        /// <summary>A node a node sends records to: a parameter of a node function.</summary>
+        private static bool IsNodeOutput(ITypeSymbol? type) => type != null && InCS2X(type) && type.Name is "NodeOutput" or "EmptyNodeOutput";
+
+        /// <summary>Records a node sends: a local of the function that sends them.</summary>
+        private static bool IsNodeRecords(ITypeSymbol? type) => type != null && InCS2X(type) && type.Name is "ThreadNodeOutputRecords" or "GroupNodeOutputRecords";
+
+        private static readonly string[] NodeLaunches = { "Broadcasting", "Coalescing", "Thread" };
+
+        /// <summary>The most of a dispatch grid in one direction and of the three together, and the most records one run of a coalescing node is given: what Direct3D 12 takes.</summary>
+        private const int MostGridGroups = 65535;
+
+        private const int MostGridGroupsTogether = 1 << 24;
+
+        private const int MostInputRecords = 256;
+
+        /// <summary>
+        /// A node of a work graph returns nothing, says the threads of a group where its launch
+        /// has groups and a dispatch grid where it is a broadcasting node, and takes what it is
+        /// sent, the nodes it sends to and the numbers of its thread, in that order. Which
+        /// node a parameter sends to, and that it is sent that struct, is what the build sees.
+        /// </summary>
+        private void CheckNode(SymbolAnalysisContext context, IMethodSymbol method, Location location, bool another)
+        {
+            string name = method.Name;
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
+            AttributeData attribute = Attribute(method, "Node")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A node of a work graph ([Node])");
+            if (another)
+            {
+                Report("a method is the function of one stage of a shader: a node of a work graph is no other function as well");
+                return;
+            }
+            if (!IsShader(method.ContainingType) || method.IsStatic)
+            {
+                Report("[Node] is for a method of a shader (a class that derives from Shader), not a static one");
+                return;
+            }
+            if (method.IsGenericMethod)
+            {
+                Report("a stage function cannot be generic");
+                return;
+            }
+            if (!method.ReturnsVoid) Report("a node returns nothing: what it makes it sends to other nodes or writes to a buffer or a texture");
+
+            var arguments = attribute.ConstructorArguments;
+            int launch = arguments.Length > 0 && arguments[0].Value is int number ? number : -1;
+            if (launch < 0 || launch >= NodeLaunches.Length)
+            {
+                Report("the launch of a node is NodeLaunch.Broadcasting, NodeLaunch.Coalescing or NodeLaunch.Thread");
+                return;
+            }
+            string words = NodeLaunches[launch].ToLowerInvariant();
+            if (launch == 2)
+            {
+                if (arguments.Length == 4) Report("a thread node runs one thread for each record and has no groups of threads: write [Node(NodeLaunch.Thread)]");
+            }
+            else if (arguments.Length != 4)
+            {
+                Report($"a {words} node says the threads of a group behind its launch: [Node(NodeLaunch.{NodeLaunches[launch]}, x, y, z)]");
+            }
+            else
+            {
+                long together = 1;
+                for (int i = 0; i < 3; i++)
+                {
+                    int size = arguments[i + 1].Value is int given ? given : 0;
+                    int most = i == 2 ? MostThreadsDeep : MostThreads;
+                    if (size < 1 || size > most) Report($"a group of a node has 1 to {most} threads in the {"xyz"[i]} direction, and [Node] says {size}");
+                    together *= Math.Max(size, 1);
+                }
+                if (together > MostThreads) Report($"a group of a node has {MostThreads} threads at most, and [Node] says {together}");
+            }
+            foreach (var named in attribute.NamedArguments)
+            {
+                if (named.Key == "MaxRecursionDepth" && named.Value.Value is int depth && depth < 0) Report($"MaxRecursionDepth is 0 or more, and [Node] says {depth}");
+            }
+
+            AttributeData? grid = Attribute(method, "NodeDispatchGrid");
+            AttributeData? maxGrid = Attribute(method, "NodeMaxDispatchGrid");
+            foreach ((AttributeData? each, string gridName) in new[] { (grid, "NodeDispatchGrid"), (maxGrid, "NodeMaxDispatchGrid") })
+            {
+                if (each == null) continue;
+                if (each.AttributeClass is { } gridClass) Requires(context.ReportDiagnostic, gridClass, location, $"[{gridName}]");
+                long groups = 1;
+                for (int i = 0; i < 3 && i < each.ConstructorArguments.Length; i++)
+                {
+                    int size = each.ConstructorArguments[i].Value is int given ? given : 0;
+                    if (size < 1 || size > MostGridGroups) Report($"a dispatch grid has 1 to {MostGridGroups} groups in the {"xyz"[i]} direction, and [{gridName}] says {size}");
+                    groups *= Math.Max(size, 1);
+                }
+                if (groups > MostGridGroupsTogether) Report($"a dispatch grid has {MostGridGroupsTogether} groups at most, and [{gridName}] says {groups}");
+            }
+            if (launch != 0 && (grid != null || maxGrid != null)) Report($"only a broadcasting node has a dispatch grid: its record starts a grid of groups. A {words} node has none");
+            if (launch == 0 && grid == null && maxGrid == null)
+            {
+                Report("a broadcasting node says its dispatch grid: [NodeDispatchGrid(x, y, z)] for one grid for every record, or [NodeMaxDispatchGrid(x, y, z)] where the record says its grid ([DispatchGrid])");
+            }
+            if (grid != null && maxGrid != null) Report("a broadcasting node has [NodeDispatchGrid] or [NodeMaxDispatchGrid], not both");
+
+            // The parameters, in their order: what the node is sent, the nodes it sends to, the numbers of its thread.
+            int stage = 0;
+            bool sent = false;
+            ITypeSymbol? record = null;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                if (parameter.Locations.Length == 0) continue;
+                void Of(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name, problem));
+                if (parameter.RefKind != RefKind.None)
+                {
+                    Of("a parameter of a node is passed by value");
+                    continue;
+                }
+                ITypeSymbol type = parameter.Type;
+                ITypeSymbol? made = type is INamedTypeSymbol { TypeArguments.Length: 1 } generic ? generic.TypeArguments[0] : null;
+                if (IsNodeInput(type))
+                {
+                    Requires(context.ReportDiagnostic, type.OriginalDefinition, parameter.Locations[0], $"'{type.Name}'");
+                    if (stage > 0 || sent) Of("what a node is sent is its first parameter, and a node has one");
+                    sent = true;
+                    string wanted = launch == 0 ? "DispatchNodeInputRecord" : launch == 2 ? "ThreadNodeInputRecord" : "GroupNodeInputRecords";
+                    bool empty = type.Name == "EmptyNodeInput";
+                    if (empty ? launch != 1 : type.Name != wanted)
+                    {
+                        Of($"a {words} node is sent a {wanted}{(launch == 1 ? " or an EmptyNodeInput" : "")}, not {(type.Name[0] == 'E' ? "an" : "a")} {type.Name}");
+                    }
+                    if (made != null)
+                    {
+                        if (!IsOwnStruct(made)) Of($"a record of a work graph is a struct of the shader, not '{made.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}'");
+                        else record = made;
+                    }
+                    if (Attribute(parameter, "MaxRecords") is { } mostGiven)
+                    {
+                        int count = mostGiven.ConstructorArguments.Length > 0 && mostGiven.ConstructorArguments[0].Value is int given ? given : 0;
+                        if (launch != 1) Of($"[MaxRecords] on what a node is sent is for a coalescing node, which is given several records a run; a {words} node is given one");
+                        else if (count < 1 || count > MostInputRecords) Of($"a coalescing node is given 1 to {MostInputRecords} records a run, and [MaxRecords] says {count}");
+                    }
+                    continue;
+                }
+                if (IsNodeOutput(type))
+                {
+                    Requires(context.ReportDiagnostic, type.OriginalDefinition, parameter.Locations[0], $"'{type.Name}'");
+                    if (stage > 1) Of("the nodes a node sends to stand in front of the numbers of its thread");
+                    stage = Math.Max(stage, 1);
+                    if (made != null && !IsOwnStruct(made)) Of($"a record of a work graph is a struct of the shader, not '{made.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}'");
+                    AttributeData? most = Attribute(parameter, "MaxRecords");
+                    int count = most != null && most.ConstructorArguments.Length > 0 && most.ConstructorArguments[0].Value is int given ? given : 0;
+                    if (count < 1) Of("a node says how many records one run sends to each node it sends to: [MaxRecords(n)], with n from 1 on");
+                    if (Attribute(parameter, "NodeId") is { } id && (id.ConstructorArguments.Length < 1 || id.ConstructorArguments[0].Value is not string text || string.IsNullOrWhiteSpace(text)))
+                    {
+                        Of("[NodeId(\"...\")] names the node the records go to, and the text is empty");
+                    }
+                    continue;
+                }
+
+                stage = 2;
+                string? value = ThreadValues.FirstOrDefault(each => Has(parameter, each));
+                if (value == null)
+                {
+                    Of("a node is given what it is sent (its first parameter), the nodes it sends records to (NodeOutput, EmptyNodeOutput) and the numbers of its thread ([DispatchThreadId], [GroupThreadId], [GroupId], [GroupIndex]), and nothing else");
+                    continue;
+                }
+                bool isNumber = value == "GroupIndex";
+                bool right = isNumber ? type.SpecialType == SpecialType.System_UInt32 : InCS2X(type) && type.Name == "UInt3";
+                if (!right) Of($"[{value}] is a {(isNumber ? "uint" : "UInt3")}");
+                if (launch == 2) Of($"[{value}] is a number of a thread of a group, and a thread node has no groups of threads");
+                else if (launch == 1 && value is "DispatchThreadId" or "GroupId") Of($"[{value}] is a number of the grid of groups, and a coalescing node runs one group: it is told [GroupThreadId] and [GroupIndex]");
+                if (!seen.Add(value)) Of($"[{value}] is on more than one parameter of the node");
+            }
+            if (maxGrid != null && (record == null || !record.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic && Has(field, "DispatchGrid"))))
+            {
+                Report("a node with [NodeMaxDispatchGrid] is sent a record that says the grid it starts: a DispatchNodeInputRecord of a struct with a field marked [DispatchGrid]");
+            }
+        }
+
+        /// <summary>What is for a node alone and stands on something else.</summary>
+        private static void CheckNodeAttributes(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            if (IsOrOverrides(method, "Node")) return;
+            foreach (string each in new[] { "NodeDispatchGrid", "NodeMaxDispatchGrid" })
+            {
+                if (Has(method, each)) context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, $"[{each}] is for a broadcasting node of a work graph, a method marked [Node(NodeLaunch.Broadcasting, x, y, z)]"));
+            }
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                if (parameter.Locations.Length == 0) continue;
+                foreach (string each in new[] { "MaxRecords", "NodeId" })
+                {
+                    if (Has(parameter, each)) context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name, $"[{each}] is for a parameter of a node of a work graph, a method marked [Node]"));
+                }
+            }
+        }
+
         /// <summary>A stage in words with its article: "an any hit function".</summary>
         private static string A(string words) => ("aeiou".IndexOf(words[0]) >= 0 ? "an " : "a ") + words;
 
@@ -437,6 +635,21 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Requires(report, type, location, $"'{name}'");
                 return;
             }
+            if (IsNodeInput(type) || IsNodeOutput(type))
+            {
+                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"{(IsNodeInput(type) ? "what a node of a work graph is sent" : "a node a node sends records to")} cannot be the type of a {role}: it is a parameter of a node, a method marked [Node], and nothing else"));
+                return;
+            }
+            if (IsNodeRecords(type))
+            {
+                if (role != "local")
+                {
+                    report(Diagnostic.Create(Rules.ShaderMember, location, name, $"the records a node sends cannot be the type of a {role}: they are a local of the node that sends them, and nothing else"));
+                    return;
+                }
+                Requires(report, type.OriginalDefinition, location, $"'{type.Name}'");
+                return;
+            }
             if (IsRayQuery(type) && role != "local")
             {
                 report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a ray query cannot be the type of a {role}: it is a local of the function that traces the ray, and nothing else"));
@@ -561,6 +774,18 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         if (Has(method, attribute) && !rays.Any(other => other.Kind == attribute && SymbolEqualityComparer.Default.Equals(other.Method, first))) rays.Add((attribute, first));
                     }
                 }
+            }
+            // A work graph: a shader has several nodes, and no function of another stage beside them.
+            bool hasNodes = false;
+            for (INamedTypeSymbol? each = type; each != null && !hasNodes; each = each.BaseType) hasNodes = each.GetMembers().OfType<IMethodSymbol>().Any(method => Has(method, "Node"));
+            if (hasNodes)
+            {
+                if (marked.Count > 0 || rays.Count > 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        "the shader has a node of a work graph and the function of another stage. A work graph is a pipeline by itself: write its nodes in a shader of their own"));
+                }
+                return;
             }
             if (rays.Count > 0)
             {
@@ -1258,6 +1483,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 bool ofGeometry = IsOrOverrides(method, "Geometry");
                 bool ofPatch = IsOrOverrides(method, "Hull") || IsOrOverrides(method, "PatchConstant") || IsOrOverrides(method, "Domain");
                 bool writesMesh = IsOrOverrides(method, "Mesh");
+                bool ofNode = IsOrOverrides(method, "Node");
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     if (parameter.Locations.Length == 0) continue;
@@ -1270,6 +1496,9 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
                     // So are the control points of a patch.
                     if (ofPatch && parameter.Type.TypeKind == TypeKind.Array) continue;
+
+                    // What a node is sent and the nodes it sends to are checked with the node.
+                    if (ofNode && (IsNodeInput(parameter.Type) || IsNodeOutput(parameter.Type))) continue;
                     CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
                 }
             }
@@ -1284,7 +1513,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             bool ofMesh = IsOrOverrides(method, "Mesh");
             bool ofAmplification = IsOrOverrides(method, "Amplification");
             if ((ofMesh || ofAmplification) && !method.IsAbstract) CheckMeshCalls(context, method, location, ofMesh);
-            if (!compute && !overridesCompute && !ofMesh && !ofAmplification)
+            CheckNodeAttributes(context, method, location);
+            if (!compute && !overridesCompute && !ofMesh && !ofAmplification && !IsOrOverrides(method, "Node"))
             {
                 // The numbers a thread is told are for the functions that run in groups of threads.
                 foreach (IParameterSymbol parameter in method.Parameters)
@@ -1294,7 +1524,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     {
                         if (!Has(parameter, value)) continue;
                         context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
-                            $"[{value}] is for a parameter of a compute function, a mesh function or an amplification function"));
+                            $"[{value}] is for a parameter of a compute function, a mesh function, an amplification function or a node of a work graph"));
                     }
                 }
             }
@@ -1336,6 +1566,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 }
             }
             string[] rayKinds = RayStages.Where(stage => Has(method, stage.Attribute)).Select(stage => stage.Attribute).ToArray();
+            if (Has(method, "Node"))
+            {
+                CheckNode(context, method, location, rayKinds.Length > 0 || vertex || pixel || compute || geometry || hull || patchConstant || domain || mesh || amplification);
+                return;
+            }
             if (rayKinds.Length > 0)
             {
                 CheckRayFunction(context, method, location, rayKinds, vertex || pixel || compute || geometry || hull || patchConstant || domain || mesh || amplification);
@@ -1761,6 +1996,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         Location declared = declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location;
                         if (declarator.Symbol.Type is IArrayTypeSymbol array) CheckLocalArray(context, declarator, array, declared);
                         else CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declared, "local");
+                        if (IsNodeRecords(declarator.Symbol.Type) && !(declarator.GetVariableInitializer()?.Value is { } asked && Unwrapped(asked) is IInvocationOperation { TargetMethod.Name: "GetThreadNodeOutputRecords" or "GetGroupNodeOutputRecords" }))
+                        {
+                            Feature(context, "Records without a node they go to", "the records a node sends are asked of the node they go to where they are declared: 'var records = output.GetThreadNodeOutputRecords(n);'");
+                        }
                         if (IsRayQuery(declarator.Symbol.Type) && declarator.GetVariableInitializer()?.Value is { } started && Unwrapped(started) is not (IObjectCreationOperation { Arguments.Length: 0 } or IDefaultValueOperation))
                         {
                             Feature(context, "Giving a ray query a value", "a ray query is a local that TraceRayInline starts, and no value that is copied; declare it without a value");
@@ -1840,6 +2079,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     if (assignment.Target.Type is IArrayTypeSymbol && Unwrapped(assignment.Value) is not IArrayCreationOperation)
                     {
                         Feature(context, "Storing an array in a variable", "an array of C# is a reference and an array of HLSL is a value, so the two would not do the same; copy the elements");
+                    }
+                    if (IsNodeRecords(assignment.Target.Type))
+                    {
+                        Feature(context, "Giving the records a node sends a value", "the records a node sends are asked of the node they go to where they are declared, and are no value that is copied; declare another local");
                     }
                     if (IsRayQuery(assignment.Target.Type))
                     {

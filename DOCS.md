@@ -698,7 +698,7 @@ end sub
 - `CS2X.CoreLib.HLSL` has what C# needs to compile and the types of HLSL: the vectors `Float2` to `Float4`, `Int2` to `Int4`, `UInt2` to `UInt4`, `Bool2` to `Bool4`, the matrices `Float2x2` to `Float4x4`, the textures, the sampler and the attributes. The functions of HLSL are static methods of `Shader` under their HLSL names in C# case (`lerp` is `Lerp`, `saturate` is `Saturate`), so a shader calls them by name. A swizzle is a property (`color.XYZ`, `uv.YX`). The source of the core library is one for the three shader targets (the folder `CS2X.CoreLib.Shaders`, which `CS2X.CoreLib.HLSL`, `CS2X.CoreLib.GLSL` and `CS2X.CoreLib.Metal` compile), and a type or a member says what it is in each language side by side: `[Hlsl("lerp"), Glsl("mix"), Msl("mix")]`, or `[Native("abs")]` where the three have one text for it. A build for HLSL reads `[Hlsl]`, and `[Native]` where there is none. It has none of the vector types of `System.Numerics` and `System.Runtime.Intrinsics` (`Vector4`, `Vector<T>`, `Vector128<T>` and the others), which the other targets have: a shader uses the vectors of HLSL, and a program that names one of those types is refused by the C# compiler.
 - With the symbol `CS2X_SHADER`, which the project of each shader core library defines, the members of the core library are `extern`: each is the HLSL function, type or operator itself, and CS2X writes it and adds nothing. Without the symbol, built by .NET, the same members have C# bodies (the operators, the swizzles, the functions), so that a shader can be run and debugged on the CPU. What needs the graphics hardware throws `NotSupportedException` there: reading a texture, `Ddx`, `Ddy`, `Fwidth`, `Clip` and `Discard`; so do `FirstBitHigh`, `FirstBitLow` and `ReverseBits`, which have no body yet. `cs2x` has no command that builds a project that way.
 - A built shader is one binary file, `<Class>.shader`, with three parts: a header, the metadata, and the compiled program of each stage (the bytes the compiler wrote, unchanged: for Direct3D what `CreateVertexShader` and `CreatePixelShader` take, for Vulkan the SPIR-V module `vkCreateShaderModule` takes; the one program that is changed is the vertex program of a shader for Direct3D 8, see "Graphics APIs"). The header starts with the text `CSXS` and the version of the format (6) and says where the metadata and each program lie and how long they are, so a loader reads the whole file once and takes what it needs. The metadata and every program start at a multiple of 8 bytes, and numbers are little-endian. The intermediate files of the stages are not kept.
-- The file is written and read by `CS2X.Shaders`, a .NET library without a dependency that a game or a tool references to load a shader and to learn what it exposes without the reflection API of a platform. It knows no emitter and no shader language: a program fills in a `ShaderBinaryDesc` (a `ShaderMetadataDesc` and the compiled programs, each a `ShaderProgram`; a stage names its own by its index, `ShaderStageInfo.Program`, and -1 says it has none) and `ShaderBinaryWriter.Write` saves it, and `ShaderBinaryReader.Read` returns a `ShaderBinary` with its `Metadata` and its `Programs` (`TryGetProgram(ShaderStage.Vertex, out byte[] code)`). `ShaderBinaryReader.ReadMetadata` reads the metadata alone, and `TryRead` returns false where `Read` throws `ShaderBinaryException` (a file that is no shader, that is cut short or damaged, or of a format version the library does not read). The metadata has the graphics API the shader was built for (`ShaderApi.Direct3D`, `Vulkan`, `OpenGL` or `OpenGLES`) with its version (`ApiMajor`, `ApiMinor`: 11 and 0 for Direct3D 11, 10 and 1 for Direct3D 10.1, 1 and 2 for Vulkan 1.2), the language and its version (`Language`, `LanguageVersion`), the stages (function, profile, `Name` where a shader has several functions of one kind of stage ("Ray tracing stages"), and the version of the language the stage was built for, which differs from the one of the shader only in a build with `--arch-vs` and `--arch-ps`; the version of the shader is then the lower of the two), the vertex stream (name, semantic, type, stream, offset), what the vertex function returns and what the pixel function writes, the constant buffers and the loose constants (name, type, offset or register, size, the stages that read it, the value it starts with), the textures (name, kind, slot, and for a texture the shader writes what it does with it, `Access`, and the `Format` of a texel), the samplers, and the buffers of elements (`Buffers`: name, `Access`, slot, `Stride` and the `Fields` of an element; "Buffers of elements and textures a shader writes"). It also has what the other stages say, each in the section of its stage: the sizes of a compute, a mesh and an amplification group, the primitives and the limits of a geometry and a mesh function, what a hull function says, the scenes rays are traced in (`AccelerationStructures`), and for the stages of ray tracing the hit groups (`HitGroups`) with `MaxPayloadSize` and `MaxAttributeSize`. `ShaderStage` has one more kind that no build writes yet (`Node`). For Vulkan every buffer, texture and sampler also has its descriptor set and its binding (`Set`, `Binding`), and every value a stage reads or writes its location (`Location`); they are -1 for Direct3D, which has none. A shader for Direct3D 8 has two things more, which its vertex program does not say itself: `Location` of an element of the vertex stream is the input register the program reads it from, and the vertex stage has the numbers the program has to put into constant registers (`ShaderStageInfo.Literals`: a register and four floats each). A program reads `Metadata.Api` first: the programs of a file are for that API alone, in that version or a later one. A value inside an array of structs has the name of its element (`Lights[1].Color`).
+- The file is written and read by `CS2X.Shaders`, a .NET library without a dependency that a game or a tool references to load a shader and to learn what it exposes without the reflection API of a platform. It knows no emitter and no shader language: a program fills in a `ShaderBinaryDesc` (a `ShaderMetadataDesc` and the compiled programs, each a `ShaderProgram`; a stage names its own by its index, `ShaderStageInfo.Program`, and -1 says it has none) and `ShaderBinaryWriter.Write` saves it, and `ShaderBinaryReader.Read` returns a `ShaderBinary` with its `Metadata` and its `Programs` (`TryGetProgram(ShaderStage.Vertex, out byte[] code)`). `ShaderBinaryReader.ReadMetadata` reads the metadata alone, and `TryRead` returns false where `Read` throws `ShaderBinaryException` (a file that is no shader, that is cut short or damaged, or of a format version the library does not read). The metadata has the graphics API the shader was built for (`ShaderApi.Direct3D`, `Vulkan`, `OpenGL` or `OpenGLES`) with its version (`ApiMajor`, `ApiMinor`: 11 and 0 for Direct3D 11, 10 and 1 for Direct3D 10.1, 1 and 2 for Vulkan 1.2), the language and its version (`Language`, `LanguageVersion`), the stages (function, profile, `Name` where a shader has several functions of one kind of stage ("Ray tracing stages", "Work graphs"), and the version of the language the stage was built for, which differs from the one of the shader only in a build with `--arch-vs` and `--arch-ps`; the version of the shader is then the lower of the two), the vertex stream (name, semantic, type, stream, offset), what the vertex function returns and what the pixel function writes, the constant buffers and the loose constants (name, type, offset or register, size, the stages that read it, the value it starts with), the textures (name, kind, slot, and for a texture the shader writes what it does with it, `Access`, and the `Format` of a texel), the samplers, and the buffers of elements (`Buffers`: name, `Access`, slot, `Stride` and the `Fields` of an element; "Buffers of elements and textures a shader writes"). It also has what the other stages say, each in the section of its stage: the sizes of a compute, a mesh and an amplification group, the primitives and the limits of a geometry and a mesh function, what a hull function says, the scenes rays are traced in (`AccelerationStructures`), and for the stages of ray tracing the hit groups (`HitGroups`) with `MaxPayloadSize` and `MaxAttributeSize`. A shader of the nodes of a work graph has a stage for each node (`ShaderStage.Node`; "Work graphs"). For Vulkan every buffer, texture and sampler also has its descriptor set and its binding (`Set`, `Binding`), and every value a stage reads or writes its location (`Location`); they are -1 for Direct3D, which has none. A shader for Direct3D 8 has two things more, which its vertex program does not say itself: `Location` of an element of the vertex stream is the input register the program reads it from, and the vertex stage has the numbers the program has to put into constant registers (`ShaderStageInfo.Literals`: a register and four floats each). A program reads `Metadata.Api` first: the programs of a file are for that API alone, in that version or a later one. A value inside an array of structs has the name of its element (`Lights[1].Color`).
 - The binary file is the one form `CS2X.Shaders` saves a shader in and loads it from: the library has no text format and writes no shader as text. Its source is C# 2.0 (no `var`, no lambdas, no LINQ, no object initializers, no `in` parameters and nothing else a later C# added), so that a program built with an old compiler or runtime can take the source as it is, and the build holds it to that (`LangVersion` `ISO-2` in the project: a newer feature is a compile error). The project itself is built for the .NET of CS2X like every other; only the language is the old one. `ShaderBinaryWriter.Write` takes its `ShaderBinaryDesc` by value.
 - The stages of every shader are compiled by the compiler that is named (`--compiler fxc` or `dxc`), unless the build is one with `--output-type source`. A shader gets its `.shader` file when all of its stages compiled. Without the compiler of the version, or with a stage the compiler refuses, the HLSL is written, that shader has no `.shader` file, and the build ends with exit code 3 (see "Compilers").
 - What a shader does not have is an error when the project is transpiled (CS2X1050 to CS2X1058). `SPEC.md` lists each under "HLSL shaders". The rules of every target apply as well (no lambdas, no pattern matching, no unsafe code). An `extern` method of a project is the HLSL function its `[Hlsl("...")]` names, or its `[Native("...")]` where it has no `[Hlsl]`, and one with neither is refused (CS2X1040). A project that is built for more than one shader language writes `[Hlsl("frac"), Glsl("fract"), Msl("fract")]` on the method, as the core library does (`SPEC.md`, "Native code").
@@ -1687,6 +1687,143 @@ A ray generation function alone traces rays one deep. A closest hit or a miss fu
 
 **What was tried.** dxc compiles the shaders of the tests (`Tests/Shaders/RayTracing`: a picture with two kinds of rays, two miss functions, a closest hit function that traces a second ray and calls one of two callable functions, an any hit function that reads a texture, a shader that derives from it and overrides a miss function, and one with an intersection function) as a library for HLSL 6.3 and 6.5 to 6.8, for Direct3D 12 and for Vulkan 1.2 and 1.3, and glslc a module for each function for Vulkan 1.2 to 1.4. The kind and the entry point of each stage, the capabilities and the binding of each scene are compared with the SPIR-V of both languages, which `spirv-val` checks. **Rays were traced on a device of both APIs** (`Tests/Shaders/RayTracingRun`): the ray generation function traces 32 rays, one for each place of a grid of 8 by 4, through the scene of the ray query tests, whose boxes have a hit group with an intersection function at another place of the table than the triangles; the closest hit, any hit, intersection and miss functions write every value of the table above into what the ray carries, a callable function computes one more, and the test computes by itself what each ray has to find, and which of two miss functions has to run. That ran on an Nvidia RTX 3060 for Direct3D 12 (HLSL 6.3, 6.5, 6.6 and 6.8), for Vulkan 1.2 and 1.3 from HLSL and for Vulkan 1.2 to 1.4 from GLSL, with the validation layer silent; a scene that is moved by one is reported as wrong in every row. **Rays that nest were not run**: the closest hit function that traces a second ray is compiled and checked by `spirv-val`, and no device ran it. No ray tracing pipeline was made on another graphics card.
 
+### Work graphs
+
+A shader may be a **work graph**: functions that hand each other work. Each function is a **node**. A node is sent **records**, small structs, and sends records to other nodes; the graphics API runs every node for the records that reach it, in the order and on as many threads as it finds best, until no record is left. A program starts a graph by sending records to a node. Work graphs are of HLSL 6.8 and later and of Direct3D 12 alone ("Which builds have work graphs", below): the types and attributes are in the core library of the HLSL target and in no other, so the C# compiler refuses such a shader for GLSL and for Metal. The names are those of HLSL.
+
+```csharp
+public struct Tile
+{
+    public UInt2 Corner;
+    public float Detail;
+}
+
+public struct Lit
+{
+    public UInt2 Pixel;
+    public float Shade;
+}
+
+[ShaderEmit]
+public class Tiles : Shader
+{
+    public float Threshold;
+    [Format(TextureFormat.Rgba8Unorm)] public RWTexture2D<Float4> Image;
+
+    // A program sends this node tiles. One group of 8 by 8 threads runs for a tile, and each thread sends one pixel on.
+    [Node(NodeLaunch.Broadcasting, 8, 8, 1, IsProgramEntry = true), NodeDispatchGrid(1, 1, 1)]
+    public void Split(DispatchNodeInputRecord<Tile> input,
+        [MaxRecords(64)] NodeOutput<Lit> Shade,
+        [MaxRecords(64), NodeId("Flat")] NodeOutput<Lit> plain,
+        [GroupThreadId] UInt3 thread)
+    {
+        Tile tile = input.Get();
+        Lit lit = new Lit();
+        lit.Pixel = tile.Corner + thread.XY;
+        lit.Shade = tile.Detail * (float)(thread.X + thread.Y);
+        if (lit.Shade > Threshold)
+        {
+            ThreadNodeOutputRecords<Lit> records = Shade.GetThreadNodeOutputRecords(1u);
+            records[0] = lit;
+            records.OutputComplete();
+        }
+        else
+        {
+            ThreadNodeOutputRecords<Lit> records = plain.GetThreadNodeOutputRecords(1u);
+            records[0] = lit;
+            records.OutputComplete();
+        }
+    }
+
+    // One thread for each record.
+    [Node(NodeLaunch.Thread)]
+    public void Shade(ThreadNodeInputRecord<Lit> input)
+    {
+        Lit lit = input.Get();
+        Image[lit.Pixel] = new Float4(lit.Shade, lit.Shade, lit.Shade, 1.0f);
+    }
+
+    // Up to sixteen records a run.
+    [Node(NodeLaunch.Coalescing, 1, 1, 1)]
+    public void Flat([MaxRecords(16)] GroupNodeInputRecords<Lit> pixels)
+    {
+        uint count = pixels.Count();
+        for (uint i = 0u; i < count; i++)
+        {
+            Lit lit = pixels[i];
+            Image[lit.Pixel] = new Float4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+    }
+}
+```
+
+**A node is a method of a shader marked `[Node]`**, which returns nothing. The first argument of the attribute is how the node is launched:
+
+| Launch | The node runs | It is sent | The attribute |
+|---|---|---|---|
+| `NodeLaunch.Broadcasting` | a grid of groups of threads for each record, as a compute function runs | `DispatchNodeInputRecord<T>` | `[Node(NodeLaunch.Broadcasting, x, y, z)]`, with the threads of a group, and the grid: `[NodeDispatchGrid(x, y, z)]` for one grid for every record, or `[NodeMaxDispatchGrid(x, y, z)]` where each record says its own |
+| `NodeLaunch.Coalescing` | one group of threads for several records at once | `GroupNodeInputRecords<T>`, or `EmptyNodeInput` for records without values | `[Node(NodeLaunch.Coalescing, x, y, z)]`, with the threads of the group |
+| `NodeLaunch.Thread` | one thread for each record | `ThreadNodeInputRecord<T>` | `[Node(NodeLaunch.Thread)]` |
+
+- **A shader with a node is a pipeline by itself**: it has any number of nodes, and no vertex, pixel, compute or other function of a stage (CS2X1056).
+- **A record is a struct of the shader**, of numbers, vectors, matrices, and arrays and structs of those.
+- **The parameters of a node stand in this order**, all by value: what the node is sent (one parameter, or none for a node that is sent records without values), the nodes it sends records to, and the numbers of its thread, which are those of a compute function (`[DispatchThreadId]`, `[GroupThreadId]`, `[GroupId]`, `[GroupIndex]`; "Compute functions"). A coalescing node runs one group, so it is told `[GroupThreadId]` and `[GroupIndex]` alone, and a thread node none.
+- **A group has the threads a compute function has**: 1 to 1024 in the first two directions, 1 to 64 in the third, and 1024 together. A dispatch grid has 1 to 65,535 groups in a direction and 16,777,216 together.
+- **A record that says its own grid** has a field marked `[DispatchGrid]`, a `UInt3`, a `UInt2` or a `uint`: the node it goes to has `[NodeMaxDispatchGrid]`, the most the field may say.
+- **`[MaxRecords(n)]` on what a coalescing node is sent** is the most records one run is given, 1 to 256. Without it a run is given one.
+- **Two named settings of `[Node]`**: `IsProgramEntry = true` lets a program start the graph at the node although another node sends to it (a node no node sends to is always a start), and `MaxRecursionDepth = n` is for a node that sends records to itself: how many times in a row a record may go round.
+- **A node may be virtual**, and a shader that derives from another has its nodes; the override of the class that is written is the node, under the attributes of what it overrides.
+
+**What a node is sent**, by the type of its first parameter:
+
+| Type | Members |
+|---|---|
+| `DispatchNodeInputRecord<T>`, `ThreadNodeInputRecord<T>` | `Get()`, the record |
+| `GroupNodeInputRecords<T>` | `Count()`, how many records this run has, and the record at an index: `records[i]`, or `Get(i)` |
+| `EmptyNodeInput` | `Count()`, how many records without values this run has |
+
+**Where a node sends records.** A parameter of the type `NodeOutput<T>` is a node this node sends records of the struct `T` to, and one of the type `EmptyNodeOutput` a node it sends records without values to. **The parameter is named as the node** (the method), or says the node with `[NodeId("Name")]` and has any name. Each has `[MaxRecords(n)]`: the most records one run of the node sends there (one run is one thread of a thread node, and one group of the others).
+
+| Member | What it does |
+|---|---|
+| `output.GetThreadNodeOutputRecords(count)` | records this thread alone fills: a `ThreadNodeOutputRecords<T>` |
+| `output.GetGroupNodeOutputRecords(count)` | records the threads of the group fill together: a `GroupNodeOutputRecords<T>`. Every thread of the group asks for the same count |
+| `records[i] = value;` | writes a record, whole |
+| `records.OutputComplete()` | sends the records. A node calls it for every set of records it asked for, when they are written |
+| `empty.ThreadIncrementOutputCount(count)`, `empty.GroupIncrementOutputCount(count)` | sends so many records without values, of this thread or of the group |
+| `output.IsValid()`, `empty.IsValid()` | false where the graph of the program has no node there, so nothing can be sent |
+| `GetRemainingRecursionLevels()` | a function of `Shader`: how many more times in a row a record of this node may go to the node again; 0 where it may not |
+
+- **Records are a local that is asked of the node they go to where it is declared** (`ThreadNodeOutputRecords<T> records = output.GetThreadNodeOutputRecords(1u);`): they are no field, no parameter of another function and no value that is copied (CS2X1058, CS2X1052), and the same holds for what a node is sent and for a `NodeOutput`, which are parameters of a node and nothing else.
+- **What the build holds together** (CS2X8001): the node a parameter names is a node of the shader; it is sent the struct the parameter sends, or, for records without values, nothing or an `EmptyNodeInput`; a node that sends to itself says `MaxRecursionDepth`, and a node that says it sends to itself.
+- **Nothing checks** that a node sends no more records than `[MaxRecords]` says, that it calls `OutputComplete`, or that the grid a record says is within `[NodeMaxDispatchGrid]`: Direct3D 12 says what happens then.
+
+**What is written.** `<Class>.hlsl` is one library, as for the stages of ray tracing: every node has `[shader("node")]` in front of it with what it says of itself (`[NodeLaunch("broadcasting")]`, `[NodeDispatchGrid(...)]` or `[NodeMaxDispatchGrid(...)]`, `[numthreads(...)]`, `[NodeIsProgramEntry]`, `[NodeMaxRecursionDepth(n)]`), and every other function is `static`. A parameter that sends records has `[MaxRecords(n)]` and `[NodeID("...")]` with the name of the function of the node it sends to, the numbers of a thread have their `SV_` semantics, and the field of a record that says its grid has `SV_DispatchGrid`. dxc compiles the file once, as `lib_6_8` (the version of the build), and the `.shader` file has that one program.
+
+**The metadata** has one stage for each node (`ShaderStage.Node`): `Name`, the name of the method in C#, `EntryPoint`, the name of the function in the library, which is the name of the node in the graph and what a program asks Direct3D 12 for, `Program` 0, and the threads of a group (`GroupSizeX`, `GroupSizeY`, `GroupSizeZ`; 0 for a thread node). The constants, textures, buffers and samplers are listed as for every shader, with `ShaderStages.Node` as the stages that read them. **The metadata does not say how a record is laid out**: a record lies as an element of a buffer of that struct does in Direct3D ("Buffers of elements and textures a shader writes"), each number at the next multiple of 4 bytes (8 for a number of 64 bits), and Direct3D 12 says the size of a record of a node a graph starts at (`GetEntrypointRecordSizeInBytes`).
+
+**Where things are bound.** The registers are those every shader has, one set for all the nodes: the global root signature of Direct3D 12, which a program sets as the compute root signature. CS2X uses no local one.
+
+**What a program does**, on Direct3D 12:
+
+1. It asks the device: `WorkGraphsTier` of `D3D12_FEATURE_D3D12_OPTIONS21` is `D3D12_WORK_GRAPHS_TIER_1_0` or more.
+2. It makes a state object (`CreateStateObject`, `D3D12_STATE_OBJECT_TYPE_EXECUTABLE`) with the program of the file as its DXIL library, a `D3D12_WORK_GRAPH_DESC` with a name of its own and `D3D12_WORK_GRAPH_FLAG_INCLUDE_ALL_AVAILABLE_NODES`, and the root signature (`D3D12_GLOBAL_ROOT_SIGNATURE`). Direct3D 12 checks here that the nodes fit each other.
+3. It asks the state object how much memory the graph needs for the records that are on their way (`ID3D12WorkGraphProperties::GetWorkGraphMemoryRequirements`) and makes a buffer of that size.
+4. On a command list (`ID3D12GraphicsCommandList10`) it sets the root signature and what the registers hold, sets the graph (`SetProgram` with `D3D12_PROGRAM_TYPE_WORK_GRAPH`, the identifier of the graph, the buffer, and `D3D12_SET_WORK_GRAPH_FLAG_INITIALIZE` the first time), and sends records to a node the graph starts at (`DispatchGraph` with `D3D12_DISPATCH_MODE_NODE_CPU_INPUT`, the index `GetEntrypointIndex` gives for the `EntryPoint` of the node, and the records one after the other).
+
+**Which builds have work graphs.** A version or an API that has none is an error that names it:
+
+| Build | Work graphs |
+|---|---|
+| HLSL 6.8 and later with `dxc`, for Direct3D 12 | on a device with work graphs: only with `--target-extension d3d-work-graphs` (CS2X8001 without it) |
+| HLSL before 6.8 | no (CS2X1054) |
+| HLSL for Vulkan | no (CS2X8001). Vulkan has no work graphs; what dxc writes of a node as SPIR-V is an experiment for the extension of one maker of graphics hardware, and CS2X does not build it |
+| GLSL, the Metal Shading Language | no: their core libraries have none of the types and attributes, so the C# compiler refuses a shader that names them (CS0246) |
+
+**Not built yet**, each to be decided when it is wanted: records a node changes for the threads of its group and for other nodes (`RWDispatchNodeInputRecord`, `RWThreadNodeInputRecord`, `RWGroupNodeInputRecords`), arrays of nodes (`NodeOutputArray`, `[NodeArraySize]`), a node that shares what another is sent (`[NodeShareInputOf]`), limits several outputs share (`[MaxRecordsSharedWith]`), a local root signature (`[NodeLocalRootArgumentsTableIndex]`), `Barrier`, nodes that draw (mesh nodes, which are a preview of Direct3D 12), and the layout of a record in the metadata.
+
+**What was tried.** dxc 1.10 compiles the shaders of the tests (`Tests/Shaders/WorkGraphs`: a node of each launch, a shader that derives from it and overrides a node, and one with a node that sends to itself, a record that says its grid, records of a group, records without values to a node that is sent nothing and to one that counts them, a texture a node reads and one a node writes) as a library for HLSL 6.8 and 6.9. On the Nvidia RTX 3060 a graph of four nodes (`Tests/Shaders/WorkGraphRun`) ran on a Direct3D 12 device from HLSL 6.8: a program sent the first node two records, 32 threads of a broadcasting node sent records on to a thread node that sends to itself up to three times, to a coalescing node, and without values to a fourth node, and every element the nodes wrote was the one the test computes from the C# of the shader; other records were reported as wrong. Direct3D 12 said a record of the first node has the 20 bytes the test sends. `[NodeMaxDispatchGrid]`, records of a group and a coalescing node that counts records without values were compiled and not run.
+
 ### Graphics APIs
 
 `--target` names the graphics API a shader build is for, always with its version. The version says which versions of the shader language the API takes, so a shader that is built for an API runs on every device and driver of that API. `cs2x targets` prints the same table.
@@ -1789,6 +1926,7 @@ The last column says how a row is known. **Tried** was compiled on a test machin
 - **One version needs a newer compiler than the oldest**: `hlsl-5.1` needs fxc 10, so the fxc of June 2010 builds for Direct3D 8 to 11, and for Direct3D 12 only as `hlsl-5.0`. A machine that has that fxc and no Windows SDK builds all of those with plain `--compiler fxc`. That choice was tested by its rule alone (`HlslToolchain.FxcFor`): every test machine with the fxc of June 2010 has a Windows SDK too, and there the same builds were made with `--compiler fxc-9.29`.
 - CS2X does not ask a compiler what it compiles. It knows two things itself: an fxc of a Windows SDK is never given a pixel function of HLSL 1.x, and fxc 9.29 is never given `hlsl-5.1`. Anything else a compiler is too old for, the compiler refuses itself: its error is passed on, and the build ends with exit code 3.
 - **The stages of ray tracing are compiled as a library** (`lib_6_3` to `lib_6_9`, "Ray tracing stages"), by a dxc of the version of the language or later, as every shader of HLSL 6. Tried: dxc 1.10 of the Vulkan SDK 1.4.370, for Direct3D 12 and for Vulkan 1.2 and 1.3. The dxc of a Windows SDK was not tried with a library.
+- **The nodes of a work graph are compiled as a library too** (`lib_6_8`, `lib_6_9`, "Work graphs"), by a dxc that knows HLSL 6.8: dxc 1.8 is the first, by the documents of Microsoft. Tried: dxc 1.10 of the Vulkan SDK 1.4.370, for Direct3D 12.
 
 ### Target extensions
 
@@ -1833,6 +1971,7 @@ There are three kinds, and `cs2x targets` lists them all.
 | `d3d-ray-tracing` | `hlsl`, Direct3D 12 with HLSL 6.3 and later | the stages of ray tracing (`[RayGeneration]`, `[Miss]`, `[ClosestHit]`, `[AnyHit]`, `[Intersection]`, `[Callable]`; "Ray tracing stages") and, from HLSL 6.5 on, a ray a function traces (`RayQuery`; "Ray queries") | `RaytracingTier` of `D3D12_FEATURE_D3D12_OPTIONS5`: `D3D12_RAYTRACING_TIER_1_0` or more for the stages, `D3D12_RAYTRACING_TIER_1_1` or more for a ray query |
 | `vulkan-ray-query` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.3 and later, and `glsl` with `glslc`, GLSL 4.60 | a ray a function traces (`RayQuery`; from HLSL 6.5 on), and from HLSL every scene the stages of ray tracing name, in whose SPIR-V dxc names ray queries | the extensions `VK_KHR_ray_query` and `VK_KHR_acceleration_structure` with their features `rayQuery` and `accelerationStructure`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_ray_query` |
 | `vulkan-ray-tracing` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.3 and later, and `glsl` with `glslc`, GLSL 4.60 | the stages of ray tracing ("Ray tracing stages") | the extensions `VK_KHR_ray_tracing_pipeline` and `VK_KHR_acceleration_structure` with their features `rayTracingPipeline` and `accelerationStructure`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_ray_tracing` in the source of each function |
+| `d3d-work-graphs` | `hlsl`, Direct3D 12 with HLSL 6.8 and later | the nodes of a work graph (`[Node]`; "Work graphs") | `WorkGraphsTier` of `D3D12_FEATURE_D3D12_OPTIONS21` |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

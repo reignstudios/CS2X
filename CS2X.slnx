@@ -96,6 +96,8 @@
     <Project Path="Tests/Shaders/Tessellation/Tessellation.csproj" />
     <Project Path="Tests/Shaders/TessellationDraw/TessellationDraw.csproj" />
     <Project Path="Tests/Shaders/Textured/Textured.csproj" />
+    <Project Path="Tests/Shaders/WorkGraphRun/WorkGraphRun.csproj" />
+    <Project Path="Tests/Shaders/WorkGraphs/WorkGraphs.csproj" />
   </Folder>
   <Folder Name="/Tests/Simd/">
     <File Path="Tests/Simd/Directory.Build.props" />

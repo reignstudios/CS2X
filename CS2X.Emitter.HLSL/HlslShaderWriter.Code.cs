@@ -256,8 +256,10 @@ internal sealed partial class HlslShaderWriter
             if (isCompute) signature.Append("[numthreads(").Append(string.Join(", ", _w._groupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
 
             // A library exports the functions of its stages, each of which says its stage, and no other function.
+            NodeFunction? node = _w.NodeOf(method);
             if (_w.RayStageWord(method) is string stageWord) signature.Append("[shader(\"").Append(stageWord).Append("\")]\n");
-            else if (_w.IsRayTracing) signature.Append("static ");
+            else if (node != null) _w.WriteNodeAttributes(node, signature);
+            else if (_w.IsLibrary) signature.Append("static ");
             signature.Append(_isConstructor ? _w.TypeName(method.DeclaringType) : _w.TypeName(method.ReturnType));
             signature.Append(' ').Append(_function!.Name).Append('(');
 
@@ -281,6 +283,12 @@ internal sealed partial class HlslShaderWriter
                 _parameters.Add(parameter, name);
                 if (!first) signature.Append(", ");
                 first = false;
+                if (node != null)
+                {
+                    // What the node is sent, a node it sends to ("[MaxRecords(2)] [NodeID("Leaf")] NodeOutput<Item> leaf"), or a number of its thread.
+                    signature.Append(_w.NodeParameter(node, parameter, name));
+                    continue;
+                }
                 if (isMesh || isAmplification)
                 {
                     // "out vertices Vertex vertices[64]", "in payload Meshlets meshlets", or a number a thread is told with its semantic.
@@ -1116,6 +1124,10 @@ internal sealed partial class HlslShaderWriter
                     throw Error("SetMeshOutputCounts is called. It is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls.");
                 }
                 if (method.DeclaringType.FullName == "CS2X.Shader" && RayCalls.ContainsKey(method.Name)) _w.TakeRayCall(_function, _method, method, arguments, Error);
+                if (native == "GetRemainingRecursionLevels" && !_w.IsWorkGraph)
+                {
+                    throw Error("GetRemainingRecursionLevels is called, and the shader has no node of a work graph. It says how many more times a node may send records to itself.");
+                }
                 if (method.Name.StartsWith("op_", StringComparison.Ordinal))
                 {
                     // A conversion: "(int3)".

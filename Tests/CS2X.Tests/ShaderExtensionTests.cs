@@ -35,7 +35,7 @@ public sealed class ShaderExtensionTests
     };
 
     /// <summary>The extensions of the target hlsl.</summary>
-    public static readonly string[] HlslNames = { "d3d-double", "d3d-int64", "vulkan-double", "vulkan-int64", "vulkan-geometry", "vulkan-tessellation", "d3d-mesh-shader", "vulkan-mesh-shader", "d3d-ray-tracing", "vulkan-ray-query", "vulkan-ray-tracing" };
+    public static readonly string[] HlslNames = { "d3d-double", "d3d-int64", "vulkan-double", "vulkan-int64", "vulkan-geometry", "vulkan-tessellation", "d3d-mesh-shader", "vulkan-mesh-shader", "d3d-ray-tracing", "vulkan-ray-query", "vulkan-ray-tracing", "d3d-work-graphs" };
 
     /// <summary>The extension of GLSL each name of CS2X stands for.</summary>
     private static readonly Dictionary<string, string> OfGlsl = new(StringComparer.Ordinal)
@@ -87,7 +87,7 @@ public sealed class ShaderExtensionTests
         Assert.Equal(new[] { "glsl-4.60" }, Assert.Single(GlslExtensions.All, each => each.Name == "vulkan-ray-query").Standards);
         Assert.Equal(new[] { "vulkan" }, Assert.Single(GlslExtensions.All, each => each.Name == "vulkan-ray-tracing").Apis);
         Assert.Equal(new[] { "glsl-4.60" }, Assert.Single(GlslExtensions.All, each => each.Name == "vulkan-ray-tracing").Standards);
-        Assert.Equal(new[] { "d3d", "d3d", "vulkan", "vulkan", "vulkan", "vulkan", "d3d", "vulkan", "d3d", "vulkan", "vulkan" }, HlslExtensions.All.Select(each => Assert.Single(each.Apis)));
+        Assert.Equal(new[] { "d3d", "d3d", "vulkan", "vulkan", "vulkan", "vulkan", "d3d", "vulkan", "d3d", "vulkan", "vulkan", "d3d" }, HlslExtensions.All.Select(each => Assert.Single(each.Apis)));
         foreach (string name in new[] { "d3d-mesh-shader", "vulkan-mesh-shader" })
         {
             Assert.Equal(HlslTestEnvironment.StandardsFrom(6, 5).OrderBy(each => each, StringComparer.Ordinal), HlslExtensions.Find(name)!.Standards.OrderBy(each => each, StringComparer.Ordinal));
@@ -97,6 +97,8 @@ public sealed class ShaderExtensionTests
         {
             Assert.Equal(HlslTestEnvironment.StandardsFrom(6, 3).OrderBy(each => each, StringComparer.Ordinal), HlslExtensions.Find(name)!.Standards.OrderBy(each => each, StringComparer.Ordinal));
         }
+        // HLSL 6.8 is the first with work graphs.
+        Assert.Equal(HlslTestEnvironment.StandardsFrom(6, 8).OrderBy(each => each, StringComparer.Ordinal), HlslExtensions.Find("d3d-work-graphs")!.Standards.OrderBy(each => each, StringComparer.Ordinal));
         Assert.Equal(HlslTestEnvironment.StandardsFrom(5, 0).OrderBy(name => name, StringComparer.Ordinal), HlslExtensions.Find("d3d-double")!.Standards.OrderBy(name => name, StringComparer.Ordinal));
         Assert.Equal(HlslTestEnvironment.StandardsFrom(6, 0).OrderBy(name => name, StringComparer.Ordinal), HlslExtensions.Find("D3D-Int64")!.Standards.OrderBy(name => name, StringComparer.Ordinal));
         Assert.Empty(HlslExtensions.Find("vulkan-int64")!.Standards);
@@ -369,7 +371,7 @@ public sealed class ShaderExtensionTests
         Assert.StartsWith("extension 'd3d-int64' (--target-extension) is for hlsl-6.0 and later alone, and the build is for hlsl-5.1. ", Hlsl("hlsl-5.1", ShaderApi.Direct3D, "d3d-int64"));
         Assert.StartsWith("extension 'd3d-double' (--target-extension) is for Direct3D alone, and the build is for vulkan-1.0 (Vulkan 1.0). ", Hlsl("hlsl-6.0", ShaderApi.Vulkan, "d3d-double"));
         Assert.StartsWith("extension 'vulkan-int64' (--target-extension) is for Vulkan alone, and the build is for d3d-12 (Direct3D 12). ", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "vulkan-int64"));
-        Assert.Equal("unknown extension 'd3d-half' (--target-extension). The extensions of the target hlsl are: d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry, vulkan-tessellation, d3d-mesh-shader, vulkan-mesh-shader, d3d-ray-tracing, vulkan-ray-query, vulkan-ray-tracing.", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "d3d-half"));
+        Assert.Equal("unknown extension 'd3d-half' (--target-extension). The extensions of the target hlsl are: d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry, vulkan-tessellation, d3d-mesh-shader, vulkan-mesh-shader, d3d-ray-tracing, vulkan-ray-query, vulkan-ray-tracing, d3d-work-graphs.", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "d3d-half"));
     }
 
     // ---------------------------------------------------------------------------------------------

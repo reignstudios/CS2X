@@ -712,4 +712,49 @@ public sealed class ShaderDeviceTests
         ShaderDevices.Computed elsewhere = Run(RayTracingRun.Given(shader.Metadata, moved: 1f), "device-moved");
         Assert.True(RayTracingRun.Wrong(shader.Metadata, elsewhere.Written, name) != null, "The rays found the same in a scene that was moved: nothing shows that the scene of the job is what they are traced in.");
     }
+
+    /// <summary>
+    /// A work graph runs on a Direct3D 12 device, and its nodes write what the test computes.
+    /// The program makes the state object of Tests/Shaders/WorkGraphRun of nothing but the
+    /// file of the shader: the library, every node of it, and the registers of the metadata.
+    /// It then sends the node the graph starts at two records, and the nodes of every launch
+    /// run: a broadcasting node for each record, a thread node that sends records to itself, a
+    /// coalescing node, and a node that is sent records without values. Direct3D says how
+    /// long a record of the first node is, which has to be what the test sends. The same
+    /// records with another scale have to be reported as wrong.
+    /// </summary>
+    [Theory]
+    [InlineData("hlsl-6.8")]
+    public void A_work_graph_writes_on_a_device_what_the_test_computes(string version)
+    {
+        string name = $"dxc-d3d-12-{version}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-work-graph", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory(WorkGraphRun.Project), "-o", output,
+            "--compiler", "dxc", "--target", "d3d-12", "--arch", version, "--target-extension", "d3d-work-graphs");
+
+        // A machine without the compiler builds nothing to run.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, WorkGraphRun.Shader + ".shader"));
+        Assert.Equal(new[] { "Entry", "Leaf", "Gather", "Mark" }, shader.Metadata.Stages.Select(stage => stage.Name));
+        Assert.All(shader.Metadata.Stages, stage => Assert.Equal(ShaderStage.Node, stage.Stage));
+        Assert.Single(shader.Programs);
+        (int leaf, int again, int gather, int mark) = WorkGraphRun.Kinds;
+        Assert.True(leaf >= 8 && again >= 8 && gather >= 8 && mark >= 1, $"The records of the test go {leaf} times to Leaf, {again} times from Leaf to itself, {gather} times to Gather and {mark} times to Mark: too few of a kind.");
+
+        ShaderDevices.Computed computed = ShaderDevices.Direct3DCompute(shader, Path.Combine(output, "device"), WorkGraphRun.Given(shader.Metadata));
+        foreach (string call in new[] { "root", "state-object", "state-properties", "graph-properties", "constants", "written", "dispatch", "device-after", "map" })
+        {
+            Assert.True(computed.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + computed.Log);
+        }
+        // Direct3D found the four nodes in the library, starts the graph at the one no node sends to, and has a record of it as long as the test sends it.
+        Assert.Contains("nodes 4 entries 1", computed.Log.Split('\n'));
+        Assert.Contains($"entry Entry record {WorkGraphRun.RecordStride}", computed.Log.Split('\n'));
+        WorkGraphRun.Check(shader.Metadata, computed.Written, $"{name} on {computed.Device}\n{computed.Log}");
+
+        // Other records: the nodes write other values, and the check has to say so.
+        ShaderDevices.Computed other = ShaderDevices.Direct3DCompute(shader, Path.Combine(output, "device-moved"), WorkGraphRun.Given(shader.Metadata, moved: 0.125f));
+        Assert.True(WorkGraphRun.Wrong(shader.Metadata, other.Written, name) != null, "The nodes wrote the same for other records: nothing shows that the records of the job are what the graph runs for.");
+    }
 }

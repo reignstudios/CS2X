@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WorkGraphRun: the work graph the tests run on a Direct3D 12 device, to see that its nodes write what the test computes. -->
+
+</Project>
